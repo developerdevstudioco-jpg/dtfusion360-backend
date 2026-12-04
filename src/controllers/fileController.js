@@ -4,6 +4,16 @@ const fs = require("fs")
 const crypto = require("crypto")
 const storage = require("../services/repositoryStorageService")
 
+const legacyStorageRoots = [
+  path.resolve(__dirname, "../uploads"),
+  path.resolve(__dirname, "../../uploads"),
+  path.resolve(__dirname, "../../storage"),
+]
+
+const isWithinLegacyStorage = (candidate) => legacyStorageRoots.some((root) => (
+  candidate === root || candidate.startsWith(`${root}${path.sep}`)
+))
+
 async function storeFileInGridFS(file, folderId, subdomainId) {
   const storageKey = path.posix.join(
     "file-manager",
@@ -134,7 +144,7 @@ exports.uploadFile = async (req, res) => {
           fileName: req.file.originalname,
           filePath: `gridfs:${storageKey}`,
           revision: "v1",
-          uploadedBy: "system",
+          uploadedBy: req.user.employeeCode || req.user.name || req.user.id,
           uploadedDate: new Date().toISOString().split("T")[0],
           isLatest: true,
           fileType: req.file.mimetype
@@ -216,7 +226,7 @@ exports.addRevision = async (req, res) => {
       fileName: req.file.originalname,
       filePath: `gridfs:${storageKey}`,
       revision: "v" + (file.revisions.length + 1),
-      uploadedBy: "system",
+      uploadedBy: req.user.employeeCode || req.user.name || req.user.id,
       uploadedDate: new Date().toISOString().split("T")[0],
       isLatest: true,
       fileType: path.extname(req.file.originalname)
@@ -369,6 +379,10 @@ exports.downloadFile = async (req, res) => {
     // 🔹 Step 8: Resolve legacy local file path
     const filePath = path.resolve(revision.filePath)
 
+    if (!isWithinLegacyStorage(filePath)) {
+      return res.status(403).json({ message: "Stored file path is outside the authorized storage area" })
+    }
+
     console.log("Resolved Path:", filePath)
 
     // 🔹 Step 9: Check file exists
@@ -399,8 +413,6 @@ exports.downloadFile = async (req, res) => {
 
 exports.getPendingFiles = async (req, res) => {
   try {
-    const { employeeCode } = req.body || {};
-
     const folders = await Folder.find();
 
     const pendingFiles = [];
@@ -444,9 +456,6 @@ exports.approvePendingFile = async (req, res) => {
       folderId,
       subdomainId,
       fileId,
-      approver,
-      approverName,
-      employeeCode,
     } = req.body || {};
 
     if (!pendingId || !folderId || !subdomainId) {
@@ -482,7 +491,7 @@ exports.approvePendingFile = async (req, res) => {
     }
 
     revision.approvalStatus = "approved";
-    revision.approver = approverName || approver || employeeCode || "system";
+    revision.approver = req.user.employeeCode || req.user.name || req.user.id;
     revision.approvedDate = new Date().toISOString().split("T")[0];
     revision.isLatest = true;
 

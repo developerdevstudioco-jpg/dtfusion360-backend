@@ -14,7 +14,7 @@ const { publishChatEvent } = require("../socket/stompServer")
 const REACTIONS = new Set(["👍", "✅", "👌", "🙏", "👏", "🎯", "⚠️", "❓", "👀", "📌"])
 const ADMIN_ROLES = new Set(["SuperAdmin", "PlantAdmin", "Admin", "Management", "Messaging Admin"])
 
-const currentUserId = (req) => req.user?.employeeCode || req.headers["x-user"]
+const currentUserId = (req) => req.user?.employeeCode || req.user?.id
 const sanitizeText = (value) => String(value || "").replace(/[<>]/g, "").trim().slice(0, 10000)
 const isDirectId = (id) => /^c_[^_]+_[^_]+$/.test(id)
 const directParticipants = (id) => isDirectId(id) ? id.slice(2).split("_") : []

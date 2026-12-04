@@ -1,6 +1,7 @@
 
 const express=require("express")
 const router=express.Router()
+const auth = require("../middleware/auth")
 
 const {
 listOrganization,
@@ -18,11 +19,14 @@ toggleUserStatus,
 deleteUser
 }=require("../controllers/organizationController")
 
+router.use(auth, auth.requireRoles("SuperAdmin", "PlantAdmin"))
+const superAdminOnly = auth.requireRoles("SuperAdmin")
+
 router.post("/list",listOrganization)
 
-router.post("/plants/add",addPlant)
-router.post("/plants/delete",deletePlant)
-router.post("/plants/update",updatePlant)
+router.post("/plants/add",superAdminOnly,addPlant)
+router.post("/plants/delete",superAdminOnly,deletePlant)
+router.post("/plants/update",superAdminOnly,updatePlant)
 
 router.post("/departments/add",addDepartment)
 router.post("/departments/update",updateDepartment)

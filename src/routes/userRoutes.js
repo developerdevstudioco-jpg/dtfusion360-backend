@@ -1,5 +1,6 @@
 const express = require("express")
 const router = express.Router()
+const auth = require("../middleware/auth")
 
 const {
   listUsers,
@@ -8,6 +9,8 @@ const {
   toggleUserStatus,
   deleteUser
 } = require("../controllers/organizationController")
+
+router.use(auth, auth.requireRoles("SuperAdmin", "PlantAdmin"))
 
 router.post("/list", listUsers)
 router.post("/add", addUser)

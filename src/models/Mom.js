@@ -7,6 +7,7 @@ const MomSchema = new mongoose.Schema({
   required: true
 },
     meetingName:String,
+    referenceNumber:String,
     date:String,
     dtplUsers:[String],
     externalUsers: [
@@ -37,8 +38,13 @@ const MomSchema = new mongoose.Schema({
         responsibilityId: String,
         responsibilityName: String,
         targetDate: String,
+        assignedDate: String,
+        priority: { type: String, default: 'Medium' },
         status: { type: String, default: 'Open' },
+        progress: { type: Number, default: 0, min: 0, max: 100 },
         remark: String,
+        evidence: { type: [mongoose.Schema.Types.Mixed], default: [] },
+        history: { type: [mongoose.Schema.Types.Mixed], default: [] },
       }
     ],
     nextMeeting:String 

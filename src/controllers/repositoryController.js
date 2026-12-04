@@ -549,6 +549,28 @@ exports.archiveDocument = asyncHandler(async (req, res) => {
   res.json({ archived })
 })
 
+exports.deleteDocument = asyncHandler(async (req, res) => {
+  const { document, folder } = await loadDocument(req.params.id, true)
+  if (!document.archived) fail(409, "Archive the document before deleting it")
+  ensure(req.user, "document.archive", { ...document, folder })
+
+  const revisions = await DocumentRevision.find({ documentId: document._id }).select("+storageKey").lean()
+  for (const revision of revisions) await storage.remove(revision.storageKey)
+
+  await audit(req, "DOCUMENT_DELETED", { documentId: document._id, folderId: document.folderId }, {
+    documentNumber: document.documentNumber,
+    title: document.title,
+    revisionCount: revisions.length,
+  })
+  await Promise.all([
+    DocumentRevision.deleteMany({ documentId: document._id }),
+    RepositoryFavorite.deleteMany({ targetType: "document", targetId: document._id }),
+    RepositoryRecent.deleteMany({ documentId: document._id }),
+    Document.deleteOne({ _id: document._id }),
+  ])
+  res.json({ deleted: true })
+})
+
 exports.auditHistory = asyncHandler(async (req, res) => {
   const { document, folder } = await loadDocument(req.params.id, true)
   ensure(req.user, "document.viewRevisionHistory", { ...document, folder })

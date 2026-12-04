@@ -3,7 +3,8 @@ const Event = require("../models/Events")
 // GET /events
 exports.getEvents = async (req, res) => {
   try {
-    const { employeeCode, employeeName } = req.body || {};
+    const employeeCode = req.user.employeeCode;
+    const employeeName = req.user.name;
 
     let query = {};
 
@@ -51,7 +52,6 @@ exports.createEvent = async (req, res) => {
       title,
       type,
       date,
-      employeeCode, // ✅ VERY IMPORTANT
       startTime,
       endTime,
       location,
@@ -73,7 +73,7 @@ exports.createEvent = async (req, res) => {
       title,
       type,
       date,
-      employeeCode, // ✅ SAVE THIS
+      employeeCode: req.user.employeeCode,
       startTime: startTime || "",
       endTime: endTime || "",
       location: location || "",

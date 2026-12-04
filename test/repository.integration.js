@@ -87,6 +87,13 @@ test("repository HTTP revision and approval workflow", { skip: !enabled }, async
     assert.ok(actions.some((entry) => entry.action === "REVISION_APPROVED"))
     assert.ok(actions.some((entry) => entry.action === "REVISION_REJECTED"))
     assert.ok(actions.some((entry) => entry.action === "REVISION_CHANGES_REQUESTED"))
+
+    await assert.rejects(api(`/documents/${documentId}`, { method: "DELETE" }), /409: Archive the document before deleting it/)
+    await api(`/documents/${documentId}/archive`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) })
+    const deletion = await api(`/documents/${documentId}`, { method: "DELETE" })
+    assert.equal(deletion.deleted, true)
+    assert.equal(await Document.exists({ _id: documentId }), null)
+    assert.equal(await Revision.exists({ documentId }), null)
   } finally {
     const revisions = documentId ? await Revision.find({ documentId }).select("+storageKey").lean() : []
     for (const revision of revisions) await storage.remove(revision.storageKey).catch(() => null)

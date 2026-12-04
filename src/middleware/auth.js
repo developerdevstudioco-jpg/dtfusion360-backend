@@ -1,7 +1,9 @@
 const User = require("../models/Users")
-const jwt = require("jsonwebtoken")
+const { verifyAccessToken } = require("../services/tokenService")
 
-module.exports = async (req, res, next) => {
+const normalizeRole = (role) => String(role || "").replace(/[^a-z0-9]/gi, "").toLowerCase()
+
+const authenticate = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization
 
@@ -11,9 +13,10 @@ module.exports = async (req, res, next) => {
 
     let decoded
     try {
-      decoded = jwt.verify(authHeader.substring(7), process.env.JWT_SECRET || "secretkey")
-    } catch {
-      return res.status(401).json({ message: "Invalid token" })
+      decoded = verifyAccessToken(authHeader.substring(7))
+    } catch (error) {
+      const message = error?.name === "TokenExpiredError" ? "Token expired" : "Invalid token"
+      return res.status(401).json({ message })
     }
 
     const user = await User.findById(decoded.id).lean()
@@ -28,6 +31,7 @@ module.exports = async (req, res, next) => {
 
     req.user = {
       id: user._id.toString(),
+      _id: user._id,
       employeeCode: user.employeeCode,
       name: user.name,
       role: user.role,
@@ -42,3 +46,19 @@ module.exports = async (req, res, next) => {
     return res.status(500).json({ message: "Auth failed" })
   }
 }
+
+const requireRoles = (...roles) => {
+  const allowed = new Set(roles.map(normalizeRole))
+  return (req, res, next) => {
+    if (!req.user) return res.status(401).json({ message: "Authentication required" })
+    if (!allowed.has(normalizeRole(req.user.role))) {
+      return res.status(403).json({ message: "Insufficient permissions" })
+    }
+    next()
+  }
+}
+
+module.exports = authenticate
+module.exports.authenticate = authenticate
+module.exports.normalizeRole = normalizeRole
+module.exports.requireRoles = requireRoles

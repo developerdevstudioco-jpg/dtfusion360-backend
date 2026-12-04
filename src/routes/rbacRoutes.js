@@ -1,6 +1,11 @@
 const express = require("express");
 const router = express.Router();
 const rbacController = require("../controllers/rbacController");
+const auth = require("../middleware/auth");
+
+router.use(auth);
+router.get("/effective", rbacController.getEffectivePermissions);
+router.use(auth.requireRoles("SuperAdmin", "PlantAdmin"));
 
 // Get all permissions
 router.get("/permissions", rbacController.getAllPermissions);

@@ -1,9 +1,10 @@
 const express = require("express")
 const auth = require("../middleware/auth")
+const { requirePageAccess } = require("../middleware/pageAccess")
 const controller = require("../controllers/requestFormController")
 
 const router = express.Router()
-router.use(auth)
+router.use(auth, requirePageAccess("forms"))
 router.get("/config", controller.config)
 router.get("/purchase-planning", controller.listPurchasePlanning)
 router.put("/purchase-planning/:mpn", controller.savePurchasePlanning)

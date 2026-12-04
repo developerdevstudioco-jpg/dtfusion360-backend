@@ -1,18 +1,10 @@
 const User = require("../models/Users")
 const bcrypt = require("bcryptjs")
-const jwt = require("jsonwebtoken")
+const { signAccessToken } = require("../services/tokenService")
 const { presentUser } = require("../utils/userPresenter")
 const { recordActivity } = require("../services/activityLogService")
 
 const PASSWORD_COMPLEXITY_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&]).{8,}$/
-
-const verifyToken = (token) => {
-    try {
-        return jwt.verify(token, process.env.JWT_SECRET || "secretkey")
-    } catch (error) {
-        return null
-    }
-}
 
 exports.login = async(req,res)=>{
     try{
@@ -58,11 +50,7 @@ exports.login = async(req,res)=>{
                 message: "Invalid email or password"
             })
         }
-        const token = jwt.sign(
-        { id: user._id, role: user.role },
-        process.env.JWT_SECRET || "secretkey",
-        { expiresIn: "1d" }
-        )
+        const token = signAccessToken({ id: user._id, role: user.role })
         const presentedUser = await presentUser(user)
         void recordActivity({
             type: "login", category: "Authentication", action: "User Login", actorId: user._id.toString(),
@@ -87,22 +75,6 @@ exports.login = async(req,res)=>{
 
 exports.changePassword = async (req, res) => {
     try {
-        const authHeader = req.headers.authorization
-
-        if (!authHeader || !authHeader.startsWith("Bearer ")) {
-            return res.status(401).json({
-                message: "No token provided"
-            })
-        }
-
-        const decoded = verifyToken(authHeader.substring(7))
-
-        if (!decoded) {
-            return res.status(401).json({
-                message: "Invalid token"
-            })
-        }
-
         const { newPassword, currentPassword } = req.body
 
         if (typeof newPassword !== "string" || !PASSWORD_COMPLEXITY_REGEX.test(newPassword)) {
@@ -111,7 +83,7 @@ exports.changePassword = async (req, res) => {
             })
         }
 
-        const user = await User.findById(decoded.id)
+        const user = await User.findById(req.user.id)
 
         if (!user) {
             return res.status(404).json({

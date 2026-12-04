@@ -4,6 +4,8 @@ const fs = require("fs")
 const path = require("path")
 const crypto = require("crypto")
 const { storageRoot } = require("../services/repositoryStorageService")
+const auth = require("../middleware/auth")
+const { requirePageAccess } = require("../middleware/pageAccess")
 const {
   listProjects,
   getDashboardSummary,
@@ -37,6 +39,8 @@ const projectUpload = multer({
     ? cb(null, true)
     : cb(new Error("This project file type is not allowed")),
 })
+
+router.use(auth, requirePageAccess("projects"))
 
 router.post("/list", listProjects)
 router.post("/dashboard-summary", getDashboardSummary)

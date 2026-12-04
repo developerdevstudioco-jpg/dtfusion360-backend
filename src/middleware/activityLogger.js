@@ -24,7 +24,7 @@ module.exports = (req, res, next) => {
     void recordActivity({
       ...classification,
       action: `${method} ${path}`,
-      employeeCode: req.user?.employeeCode || req.headers["x-user"] || "",
+      employeeCode: req.user?.employeeCode || "",
       actorName: req.user?.name || "",
       actorRole: req.user?.role || "",
       target: String(req.params?.id || req.body?.id || req.body?.name || req.body?.projectId || ""),

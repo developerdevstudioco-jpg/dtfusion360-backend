@@ -1,4 +1,3 @@
-const jwt = require("jsonwebtoken")
 const Project = require("../models/Project")
 const User = require("../models/Users")
 const Conversation = require("../models/Conversation")
@@ -230,14 +229,6 @@ const normalizeRoleKey = (value) => (
     : ""
 )
 
-const verifyToken = (token) => {
-  try {
-    return jwt.verify(token, process.env.JWT_SECRET || "secretkey")
-  } catch (error) {
-    return null
-  }
-}
-
 const formatPendingApprovalRequest = (request) => {
   if (!request || typeof request !== "object") {
     return null
@@ -439,22 +430,13 @@ const hasWorkflowTaskDateChanges = (currentTasks, nextTasks) => {
 }
 
 const getCurrentUserFromRequest = async (req, { required = true } = {}) => {
-  const authHeader = req.headers.authorization
-
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+  if (!req.user?.id) {
     if (required) {
-      throw Object.assign(new Error("No token provided"), { statusCode: 401 })
+      throw Object.assign(new Error("Authentication required"), { statusCode: 401 })
     }
     return null
   }
-
-  const decoded = verifyToken(authHeader.substring(7))
-
-  if (!decoded) {
-    throw Object.assign(new Error("Invalid token"), { statusCode: 401 })
-  }
-
-  const user = await User.findById(decoded.id)
+  const user = await User.findById(req.user.id)
 
   if (!user) {
     throw Object.assign(new Error("User not found"), { statusCode: 401 })
@@ -792,6 +774,15 @@ exports.getProjectFileContent = async (req, res) => {
     if (!canAccessPlant(currentUser, project.plantId)) return res.status(403).json({ message: "This project is outside your plant access" })
     const file = normalizeArray(project.projectFiles).find((item) => normalizeString(item?.id) === normalizeString(req.params.fileId))
     if (!file) return res.status(404).json({ message: "Project file not found" })
+    if (file.source === "my-works-evidence") {
+      const evidenceTask = normalizeArray(project.workflowTasks).find((task) => normalizeString(task?.id) === normalizeString(file.taskId))
+      const assignedIds = normalizeString(evidenceTask?.assigneeId).split(",").map((value) => value.trim()).filter(Boolean)
+      const assignedNames = normalizeString(evidenceTask?.assignedTo).split(",").map((value) => value.trim().toLowerCase()).filter(Boolean)
+      const canReadEvidence = assignedIds.includes(String(currentUser.id)) || assignedIds.includes(String(currentUser.employeeCode)) ||
+        assignedNames.includes(normalizeString(currentUser.name).toLowerCase()) || isApproverRole(currentUser.role) ||
+        normalizeString(project.createdById) === String(currentUser.id) || normalizeString(project.projectLeadId) === String(currentUser.id)
+      if (!canReadEvidence) return res.status(403).json({ message: "You are not authorized to access this task evidence" })
+    }
     if (!file.storageKey) return res.status(410).json({ message: "This legacy attachment was saved only in the original browser and must be uploaded again." })
     const location = await projectFileStorage.locate(file.storageKey)
     if (!location) return res.status(404).json({ message: "The stored project file is unavailable. Upload it again to restore this attachment." })

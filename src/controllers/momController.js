@@ -25,7 +25,10 @@ const cleanMom = (mom) => ({
 
 exports.getMoms = async(req, res)=>{
     try{
-        const { employeeCode, employeeName, employeeCodes, employeeNames } = req.body || {}
+        const employeeCode = req.user.employeeCode
+        const employeeName = req.user.name
+        const employeeCodes = []
+        const employeeNames = []
         const codes = [...new Set([
             employeeCode,
             ...(Array.isArray(employeeCodes) ? employeeCodes : []),
@@ -60,7 +63,7 @@ exports.getMoms = async(req, res)=>{
 exports.createMom = async(req,res)=>{
     try{
         const requestedStatus = req.body.status === "Draft" ? "Draft" : "Finalized"
-        if (!req.body.employeeCode || (requestedStatus !== "Draft" && (!req.body.meetingName || !req.body.date || !req.body.agenda))) {
+        if (!req.user.employeeCode || (requestedStatus !== "Draft" && (!req.body.meetingName || !req.body.date || !req.body.agenda))) {
             return res.status(400).json({message:"Missing required fields"})
         }
 
@@ -69,7 +72,7 @@ exports.createMom = async(req,res)=>{
             return res.status(400).json({message:"Invalid meeting type"})
         }
 
-        const mom = await Mom.create({ ...req.body, meetingType, status: requestedStatus })
+        const mom = await Mom.create({ ...req.body, employeeCode: req.user.employeeCode, meetingType, status: requestedStatus })
         res.status(201).json(cleanMom(mom))
     }
     catch(err)
@@ -81,7 +84,8 @@ exports.createMom = async(req,res)=>{
 exports.updateMom = async(req,res)=>{
     try {
         const { id } = req.params;
-        const { employeeCode, ...updateData } = req.body;
+        const { employeeCode: _ignoredEmployeeCode, ...updateData } = req.body;
+        const employeeCode = req.user.employeeCode;
 
         if (!id || !employeeCode) {
             return res.status(400).json({ message: "Missing required fields" });
@@ -109,7 +113,7 @@ exports.updateMom = async(req,res)=>{
 exports.updateMomAction = async (req, res) => {
     try {
         const { id, actionIndex } = req.params
-        const { employeeCode, employeeName, userId, status, remark } = req.body || {}
+        const { status, remark } = req.body || {}
         const allowedStatuses = ["Open", "In Progress", "Completed", "Blocked"]
         const index = Number(actionIndex)
 
@@ -125,8 +129,8 @@ exports.updateMomAction = async (req, res) => {
 
         const responsibilityId = String(actionItem.responsibilityId || "")
         const responsibilityName = String(actionItem.responsibilityName || "").trim().toLowerCase()
-        const authorized = [employeeCode, userId].filter(Boolean).includes(responsibilityId) ||
-            (employeeName && responsibilityName === String(employeeName).trim().toLowerCase())
+        const authorized = [req.user.employeeCode, req.user.id].filter(Boolean).map(String).includes(responsibilityId) ||
+            responsibilityName === String(req.user.name || "").trim().toLowerCase()
 
         if (!authorized) {
             return res.status(403).json({ message: "Only the responsible user can update this MoM action" })

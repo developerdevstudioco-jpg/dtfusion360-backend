@@ -1,5 +1,5 @@
 const WebSocket = require("ws")
-const jwt = require("jsonwebtoken")
+const { verifyAccessToken } = require("../services/tokenService")
 const mongoose = require("mongoose")
 const User = require("../models/Users")
 const Conversation = require("../models/Conversation")
@@ -101,7 +101,7 @@ async function authenticate(headers) {
   const rawToken = headers.Authorization || headers.authorization || ""
   const token = rawToken.startsWith("Bearer ") ? rawToken.slice(7) : rawToken
   if (!token) return null
-  const decoded = jwt.verify(token, process.env.JWT_SECRET || "secretkey")
+  const decoded = verifyAccessToken(token)
   const user = await User.findById(decoded.id).select("employeeCode name role isActive").lean()
   return user?.isActive !== false ? user : null
 }

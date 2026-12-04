@@ -5,7 +5,6 @@ const Team=require("../models/Team")
 const User = require("../models/Users")
 const mongoose = require("mongoose")
 const bcrypt = require("bcryptjs/dist/bcrypt")
-const jwt = require("jsonwebtoken")
 const { sendAccountCreationEmail } = require("../services/accountEmailService")
 
 const normalizeStringArray = (value) => {
@@ -33,14 +32,6 @@ const isSuperAdminRole = (role) => normalizeRole(role) === "superadmin"
 const isPlantAdminRole = (role) => normalizeRole(role) === "plantadmin"
 
 const PASSWORD_COMPLEXITY_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&]).{8,}$/
-
-const verifyToken = (token) => {
-  try {
-    return jwt.verify(token, process.env.JWT_SECRET || "secretkey")
-  } catch (err) {
-    return null
-  }
-}
 
 const generateTemporaryPassword = () => {
   const randomFragment = Math.random().toString(36).slice(-6)
@@ -71,19 +62,8 @@ const findUserByIdentifier = async (identifier) => {
 }
 
 const getCurrentUserFromRequest = async (req) => {
-  const authHeader = req.headers.authorization
-
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    throw Object.assign(new Error("No token provided"), { statusCode: 401 })
-  }
-
-  const decoded = verifyToken(authHeader.substring(7))
-
-  if (!decoded) {
-    throw Object.assign(new Error("Invalid token"), { statusCode: 401 })
-  }
-
-  const currentUser = await findUserByIdentifier(String(decoded.id))
+  if (!req.user?.id) throw Object.assign(new Error("Authentication required"), { statusCode: 401 })
+  const currentUser = await User.findById(req.user.id)
 
   if (!currentUser) {
     throw Object.assign(new Error("User not found"), { statusCode: 401 })
@@ -154,6 +134,13 @@ const canManageUserInScope = async (currentUser, targetUser) => {
   const targetUserPlants = await resolvePlantAssignments(targetUser.plantIds ?? targetUser.plant)
 
   return targetUserPlants.some((plantId) => currentUserPlants.includes(plantId))
+}
+
+const canManagePlant = async (currentUser, plantId) => {
+  if (isSuperAdminRole(currentUser.role)) return true
+  if (!isPlantAdminRole(currentUser.role)) return false
+  const scopedPlantIds = await getScopedPlantIds(currentUser)
+  return scopedPlantIds.includes(plantId)
 }
 
 exports.listOrganization = async (req, res) => {
@@ -341,6 +328,11 @@ exports.updatePlant = async (req, res) => {
 exports.addDepartment = async (req, res) => {
   try {
 
+    const currentUser = await getCurrentUserFromRequest(req)
+    if (!(await canManagePlant(currentUser, req.body.plantId))) {
+      return res.status(403).json({ error: "You can only add departments within your assigned plants" })
+    }
+
     const plant = await Plant.findOne({ id: req.body.plantId });
 
     if (!plant) {
@@ -387,6 +379,12 @@ exports.updateDepartment = async (req, res) => {
       });
     }
 
+    const currentUser = await getCurrentUserFromRequest(req)
+    const nextPlantId = req.body.plantId ?? department.plantId
+    if (!(await canManagePlant(currentUser, department.plantId)) || !(await canManagePlant(currentUser, nextPlantId))) {
+      return res.status(403).json({ error: "You can only update departments within your assigned plants" })
+    }
+
     department.name = req.body.name ?? department.name;
     department.plantId = req.body.plantId ?? department.plantId;
     department.isActive = req.body.isActive ?? department.isActive;
@@ -417,6 +415,11 @@ exports.addTeam = async (req, res) => {
       });
     }
 
+    const currentUser = await getCurrentUserFromRequest(req)
+    if (!(await canManagePlant(currentUser, department.plantId))) {
+      return res.status(403).json({ error: "You can only add teams within your assigned plants" })
+    }
+
     const teamCount = await Team.countDocuments({ departmentId: req.body.departmentId });
 
     const team = await Team.create({
@@ -443,6 +446,18 @@ exports.updateTeam = async (req, res) => {
       return res.status(404).json({
         error: "Team not found"
       });
+    }
+
+    const currentDepartment = await Department.findOne({ id: team.departmentId })
+    const nextDepartment = req.body.departmentId && req.body.departmentId !== team.departmentId
+      ? await Department.findOne({ id: req.body.departmentId })
+      : currentDepartment
+    if (!currentDepartment || !nextDepartment) {
+      return res.status(400).json({ error: "Department not found" })
+    }
+    const currentUser = await getCurrentUserFromRequest(req)
+    if (!(await canManagePlant(currentUser, currentDepartment.plantId)) || !(await canManagePlant(currentUser, nextDepartment.plantId))) {
+      return res.status(403).json({ error: "You can only update teams within your assigned plants" })
     }
 
     team.name = req.body.name ?? team.name

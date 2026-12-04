@@ -1,5 +1,13 @@
 const RBAC = require("../models/RBAC");
 
+const isNonEmptyString = (value, max = 120) => typeof value === "string" && value.trim().length > 0 && value.trim().length <= max;
+const isValidAccess = (value) => ["allowed", "blocked"].includes(value);
+const isValidPermission = (permission) => permission
+  && ["role", "department"].includes(permission.type)
+  && isNonEmptyString(permission.name)
+  && isNonEmptyString(permission.page)
+  && isValidAccess(permission.access);
+
 // Get all RBAC permissions
 exports.getAllPermissions = async (req, res) => {
   try {
@@ -7,6 +15,15 @@ exports.getAllPermissions = async (req, res) => {
     res.json(permissions);
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+};
+
+exports.getEffectivePermissions = async (req, res) => {
+  try {
+    const permissions = await RBAC.find({ type: "role", name: req.user.role });
+    res.json(permissions);
+  } catch (error) {
+    res.status(500).json({ error: "Failed to load effective permissions" });
   }
 };
 
@@ -36,9 +53,9 @@ exports.getDepartmentPermissions = async (req, res) => {
 exports.updateRolePermission = async (req, res) => {
   try {
     const { role, page, access, reason } = req.body;
-    const userId = req.user?.id || "system";
+    const userId = req.user.id;
 
-    if (!role || !page || !access) {
+    if (!isNonEmptyString(role) || !isNonEmptyString(page) || !isValidAccess(access)) {
       return res
         .status(400)
         .json({ error: "Missing required fields: role, page, access" });
@@ -68,9 +85,9 @@ exports.updateRolePermission = async (req, res) => {
 exports.updateDepartmentPermission = async (req, res) => {
   try {
     const { department, page, access, reason } = req.body;
-    const userId = req.user?.id || "system";
+    const userId = req.user.id;
 
-    if (!department || !page || !access) {
+    if (!isNonEmptyString(department) || !isNonEmptyString(page) || !isValidAccess(access)) {
       return res.status(400).json({
         error: "Missing required fields: department, page, access",
       });
@@ -111,10 +128,10 @@ exports.deletePermission = async (req, res) => {
 exports.bulkUpdatePermissions = async (req, res) => {
   try {
     const { permissions } = req.body;
-    const userId = req.user?.id || "system";
+    const userId = req.user.id;
 
-    if (!Array.isArray(permissions)) {
-      return res.status(400).json({ error: "permissions must be an array" });
+    if (!Array.isArray(permissions) || permissions.length > 500 || !permissions.every(isValidPermission)) {
+      return res.status(400).json({ error: "permissions must be a valid array with at most 500 entries" });
     }
 
     const updates = permissions.map((perm) =>
