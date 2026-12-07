@@ -6,7 +6,7 @@ const crypto = require("crypto")
 const auth = require("../middleware/auth")
 const { requirePageAccess } = require("../middleware/pageAccess")
 const { storageRoot } = require("../services/repositoryStorageService")
-const { validateAndScanUpload } = require("../services/uploadSecurityService")
+const { validateUpload } = require("../services/uploadSecurityService")
 const { listMyWorks, updateTask, updateMomAction } = require("../controllers/myWorksController")
 
 const router = express.Router()
@@ -21,8 +21,8 @@ const upload = multer({
 
 router.use(auth, requirePageAccess("my-tasks"))
 router.get("/", listMyWorks)
-router.post("/projects/:projectId/tasks/:taskId", upload.single("evidence"), validateAndScanUpload, updateTask)
-router.post("/moms/:momId/actions/:actionIndex", upload.single("evidence"), validateAndScanUpload, updateMomAction)
+router.post("/projects/:projectId/tasks/:taskId", upload.single("evidence"), validateUpload, updateTask)
+router.post("/moms/:momId/actions/:actionIndex", upload.single("evidence"), validateUpload, updateMomAction)
 router.use((error, _req, res, _next) => {
   if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") return res.status(413).json({ message: "Evidence exceeds the configured attachment limit" })
   res.status(error?.statusCode || 400).json({ message: error?.message || "Evidence upload failed" })

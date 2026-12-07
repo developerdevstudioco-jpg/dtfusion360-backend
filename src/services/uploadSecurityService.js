@@ -1,6 +1,5 @@
 const fs = require("fs")
 const path = require("path")
-const { spawn } = require("child_process")
 
 const ZIP_EXTENSIONS = new Set([".zip", ".docx", ".xlsx", ".pptx"])
 const OLE_EXTENSIONS = new Set([".doc", ".xls", ".ppt", ".msg"])
@@ -56,87 +55,10 @@ async function inspectFile(file) {
   }
 }
 
-function runClamScan(filePath) {
-  const command = String(process.env.CLAMAV_COMMAND || "clamscan").trim()
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, ["--no-summary", "--infected", filePath], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
-    let output = ""
-    child.stdout.on("data", (chunk) => { output += chunk.toString() })
-    child.stderr.on("data", (chunk) => { output += chunk.toString() })
-    child.on("error", reject)
-    child.on("close", (code) => resolve({ code, output: output.trim() }))
-  })
-}
-
-function windowsDefenderCommand() {
-  if (process.platform !== "win32") return null
-  const programData = process.env.ProgramData || "C:\\ProgramData"
-  const platformRoot = path.join(programData, "Microsoft", "Windows Defender", "Platform")
-  try {
-    const versions = fs.readdirSync(platformRoot, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .sort()
-      .reverse()
-    for (const version of versions) {
-      const candidate = path.join(platformRoot, version, "MpCmdRun.exe")
-      if (fs.existsSync(candidate)) return candidate
-    }
-  } catch (_error) {
-    // Fall through to the legacy Defender location.
-  }
-  const legacy = path.join(process.env.ProgramFiles || "C:\\Program Files", "Windows Defender", "MpCmdRun.exe")
-  return fs.existsSync(legacy) ? legacy : null
-}
-
-function runWindowsDefenderScan(filePath) {
-  const command = windowsDefenderCommand()
-  if (!command) return Promise.reject(Object.assign(new Error("Windows Defender command is unavailable"), { code: "ENOENT" }))
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, ["-Scan", "-ScanType", "3", "-File", path.resolve(filePath), "-DisableRemediation"], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
-    let output = ""
-    child.stdout.on("data", (chunk) => { output += chunk.toString() })
-    child.stderr.on("data", (chunk) => { output += chunk.toString() })
-    child.on("error", reject)
-    child.on("close", (code) => resolve({ code, output: output.trim() }))
-  })
-}
-
-async function scanForViruses(filePath) {
-  const sample = await fs.promises.readFile(filePath)
-  if (sample.toString("ascii").includes("EICAR-STANDARD-ANTIVIRUS-TEST-FILE")) {
-    throw uploadError("The file failed the antivirus scan")
-  }
-
-  const configuredMode = String(process.env.UPLOAD_VIRUS_SCAN_MODE || "").trim().toLowerCase()
-  const mode = configuredMode || (process.env.NODE_ENV === "production" ? "required" : "optional")
-  if (mode === "disabled") return { status: "disabled" }
-
-  try {
-    const result = await runClamScan(filePath)
-    if (result.code === 0) return { status: "clean", engine: "clamav" }
-    if (result.code === 1) throw uploadError("The file failed the antivirus scan")
-    throw uploadError(`Antivirus scan failed${result.output ? `: ${result.output}` : ""}`, 503)
-  } catch (error) {
-    if (error.statusCode) throw error
-    try {
-      const result = await runWindowsDefenderScan(filePath)
-      if (result.code === 0) return { status: "clean", engine: "windows-defender" }
-      if (result.code === 2 || /threat|infected|malware/i.test(result.output)) throw uploadError("The file failed the antivirus scan")
-      throw uploadError(`Antivirus scan failed${result.output ? `: ${result.output}` : ""}`, 503)
-    } catch (fallbackError) {
-      if (fallbackError.statusCode) throw fallbackError
-      if (mode === "required") throw uploadError("Antivirus scanning is temporarily unavailable", 503)
-      return { status: "basic-check-only" }
-    }
-  }
-}
-
-async function validateAndScanUpload(req, _res, next) {
+async function validateUpload(req, _res, next) {
   if (!req.file) return next()
   try {
     await inspectFile(req.file)
-    req.file.securityScan = await scanForViruses(req.file.path)
     next()
   } catch (error) {
     await fs.promises.unlink(req.file.path).catch(() => null)
@@ -145,4 +67,4 @@ async function validateAndScanUpload(req, _res, next) {
   }
 }
 
-module.exports = { inspectFile, scanForViruses, validateAndScanUpload, contentMatchesExtension, runWindowsDefenderScan }
+module.exports = { inspectFile, validateUpload, contentMatchesExtension }

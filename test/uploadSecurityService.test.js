@@ -3,7 +3,7 @@ const assert = require("node:assert/strict")
 const fs = require("fs")
 const os = require("os")
 const path = require("path")
-const { inspectFile, scanForViruses, contentMatchesExtension } = require("../src/services/uploadSecurityService")
+const { inspectFile, contentMatchesExtension } = require("../src/services/uploadSecurityService")
 
 test("upload inspection recognizes Outlook and archive container signatures", () => {
   const ole = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
@@ -26,10 +26,10 @@ test("upload inspection rejects a renamed executable", async (t) => {
   )
 })
 
-test("antivirus check rejects the EICAR test signature", async (t) => {
-  const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), "dt-virus-test-"))
+test("upload inspection accepts a file with matching contents and extension", async (t) => {
+  const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), "dt-upload-test-"))
   t.after(() => fs.promises.rm(directory, { recursive: true, force: true }))
-  const filePath = path.join(directory, "eicar.txt")
-  await fs.promises.writeFile(filePath, "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*")
-  await assert.rejects(scanForViruses(filePath), /failed the antivirus scan/)
+  const filePath = path.join(directory, "document.pdf")
+  await fs.promises.writeFile(filePath, Buffer.from("%PDF-1.7\nvalid test document"))
+  await assert.doesNotReject(inspectFile({ path: filePath, originalname: "document.pdf" }))
 })
