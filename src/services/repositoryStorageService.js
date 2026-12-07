@@ -6,6 +6,16 @@ const mongoose = require("mongoose")
 const storageRoot = path.resolve(process.env.REPOSITORY_STORAGE_PATH || path.join(__dirname, "..", "..", "storage", "repository"))
 const bucketName = "repositoryFiles"
 
+function safeFolderSegment(value, fallback = "Unknown User") {
+  const segment = String(value || "")
+    .normalize("NFKC")
+    .replace(/[<>:"/\\|?*\u0000-\u001F]/g, "_")
+    .trim()
+    .replace(/[. ]+$/g, "")
+    .slice(0, 80)
+  return segment && segment !== "." && segment !== ".." ? segment : fallback
+}
+
 function safeResolve(storageKey) {
   if (typeof storageKey !== "string" || !storageKey.trim() || /^[a-z]:/i.test(storageKey)) {
     const error = new Error("Invalid storage key")
@@ -113,4 +123,4 @@ async function remove(storageKey) {
   if (stored) await bucket().delete(stored._id)
 }
 
-module.exports = { storageRoot, safeResolve, persistUpload, locate, openDownloadStream, read, remove, uploadDurableCopy }
+module.exports = { storageRoot, safeFolderSegment, safeResolve, persistUpload, locate, openDownloadStream, read, remove, uploadDurableCopy }

@@ -8,3 +8,8 @@ uploads/
 .local/
 *.rar
 *.zip
+.env
+node_modules/
+*.log
+src/uploads/
+storage/

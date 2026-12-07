@@ -22,11 +22,11 @@ const getJwtSecret = () => {
 
 const getCorsOrigins = () => {
   const configured = parseOrigins(process.env.CORS_ORIGINS)
-  if (configured.length > 0) return configured
   if (process.env.NODE_ENV === "production") {
+    if (configured.length > 0) return configured
     throw new Error("CORS_ORIGINS must be configured in production")
   }
-  return DEV_CORS_ORIGINS
+  return [...new Set([...DEV_CORS_ORIGINS, ...configured])]
 }
 
 const createCorsOptions = () => {

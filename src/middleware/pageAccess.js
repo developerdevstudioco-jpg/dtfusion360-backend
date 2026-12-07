@@ -17,19 +17,34 @@ const departmentNames = async (user) => {
   return [...direct, ...rows.map((row) => row.name)]
 }
 
+const isResearchDepartment = (name) => {
+  const key = normalize(name)
+  return ["rd", "npd", "researchdevelopment", "researchanddevelopment"].some(
+    (candidate) => key === candidate || key.includes(candidate)
+  )
+}
+
 const hasBasePageAccess = async (user, page) => {
-  if (["projects", "forms"].includes(page)) return OPERATIONAL_AND_MANAGEMENT_ROLES.has(normalize(user.role))
+  if (page === "projects") {
+    return (await departmentNames(user)).some(isResearchDepartment)
+      || OPERATIONAL_AND_MANAGEMENT_ROLES.has(normalize(user.role))
+  }
+  if (page === "forms") return OPERATIONAL_AND_MANAGEMENT_ROLES.has(normalize(user.role))
   if (page === "calibration") return (await departmentNames(user)).some((name) => normalize(name).includes("quality"))
-  if (page === "tasks") return (await departmentNames(user)).some((name) => {
-    const key = normalize(name)
-    return ["rd", "npd", "researchdevelopment", "researchanddevelopment"].some((candidate) => key === candidate || key.includes(candidate))
-  })
+  if (page === "tasks") return (await departmentNames(user)).some(isResearchDepartment)
   return true
 }
 
 const requirePageAccess = (page) => async (req, res, next) => {
   try {
     if (!req.user) return res.status(401).json({ message: "Authentication required" })
+
+    // Project Creation is department-controlled. The Projects API is its
+    // transport, so any R&D/NPD user must be allowed through regardless of
+    // job-title role or role-level Access Matrix overrides.
+    if (page === "projects" && (await departmentNames(req.user)).some(isResearchDepartment)) {
+      return next()
+    }
 
     const permission = await RBAC.findOne({
       type: "role",

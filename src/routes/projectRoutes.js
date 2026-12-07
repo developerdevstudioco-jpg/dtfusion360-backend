@@ -4,6 +4,7 @@ const fs = require("fs")
 const path = require("path")
 const crypto = require("crypto")
 const { storageRoot } = require("../services/repositoryStorageService")
+const { validateAndScanUpload } = require("../services/uploadSecurityService")
 const auth = require("../middleware/auth")
 const { requirePageAccess } = require("../middleware/pageAccess")
 const {
@@ -23,12 +24,13 @@ const {
   uploadProjectFile,
   getProjectFileContent,
   deleteProjectFile,
+  submitTaskUpdate,
 } = require("../controllers/projectController")
 
 const router = express.Router()
 const projectTempRoot = path.join(storageRoot, ".project-tmp")
 fs.mkdirSync(projectTempRoot, { recursive: true })
-const allowedProjectExtensions = new Set([".pdf", ".png", ".jpg", ".jpeg", ".webp", ".txt", ".csv", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".dwg", ".dxf", ".step", ".stp"])
+const allowedProjectExtensions = new Set([".pdf", ".png", ".jpg", ".jpeg", ".webp", ".txt", ".csv", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".msg", ".eml", ".zip", ".rar", ".dwg", ".dxf", ".step", ".stp"])
 const projectUpload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, projectTempRoot),
@@ -44,7 +46,8 @@ router.use(auth, requirePageAccess("projects"))
 
 router.post("/list", listProjects)
 router.post("/dashboard-summary", getDashboardSummary)
-router.post("/:id/files", projectUpload.single("file"), uploadProjectFile)
+router.post("/:id/files", projectUpload.single("file"), validateAndScanUpload, uploadProjectFile)
+router.post("/:id/tasks/:taskId/updates", submitTaskUpdate)
 router.get("/:id/files/:fileId/content", getProjectFileContent)
 router.delete("/:id/files/:fileId", deleteProjectFile)
 router.get("/:id", getProject)
@@ -64,7 +67,7 @@ router.use((error, _req, res, _next) => {
     const limitMb = Math.round(Number(process.env.PROJECT_MAX_FILE_SIZE || 50 * 1024 * 1024) / 1024 / 1024)
     return res.status(413).json({ message: `File exceeds the ${limitMb} MB project attachment limit` })
   }
-  return res.status(400).json({ message: error?.message || "Project attachment upload failed" })
+  return res.status(error?.statusCode || 400).json({ message: error?.message || "Project attachment upload failed" })
 })
 
 module.exports = router

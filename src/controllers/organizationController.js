@@ -167,6 +167,30 @@ exports.listOrganization = async (req, res) => {
   }
 }
 
+// Read-only organization metadata for authenticated application users. Unlike
+// the administration endpoint, this returns only the caller's plant scope and
+// does not expose the user collection.
+exports.listOrganizationDirectory = async (req, res) => {
+  try {
+    const currentUser = await getCurrentUserFromRequest(req)
+    const scopedPlantIds = await getScopedPlantIds(currentUser)
+    const isSuperAdmin = isSuperAdminRole(currentUser.role)
+    const plantQuery = isSuperAdmin ? {} : { id: { $in: scopedPlantIds } }
+    const departmentQuery = isSuperAdmin ? {} : { plantId: { $in: scopedPlantIds } }
+
+    const [plants, departments] = await Promise.all([
+      Plant.find(plantQuery),
+      Department.find(departmentQuery),
+    ])
+    const departmentIds = departments.map((department) => department.id)
+    const teams = await Team.find(isSuperAdmin ? {} : { departmentId: { $in: departmentIds } })
+
+    res.json({ plants, departments, teams })
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message })
+  }
+}
+
 //exports.addPlant=async(req,res)=>{
 
 //const plant=await Plant.create(req.body)
@@ -632,6 +656,24 @@ exports.listUsers = async (req, res) => {
 
   } catch (err) {
     res.status(err.statusCode || 500).json({ error: err.message })
+  }
+}
+
+exports.listUserDirectory = async (req, res) => {
+  try {
+    const currentUser = await getCurrentUserFromRequest(req)
+    const assignedPlantIds = await getScopedPlantIds(currentUser, [])
+    const query = isSuperAdminRole(currentUser.role)
+      ? { isActive: { $ne: false } }
+      : assignedPlantIds.length > 0
+        ? { ...createPlantScopedUserQuery(assignedPlantIds), isActive: { $ne: false } }
+        : { _id: { $exists: false } }
+    const users = await User.find(query)
+      .select("name employeeCode email mobile role departmentIds plantIds teams isActive mustChangePassword")
+      .lean()
+    res.json(users.map((user) => ({ ...user, id: user._id.toString(), password: undefined })))
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ message: err.message })
   }
 }
 

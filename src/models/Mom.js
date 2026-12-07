@@ -47,7 +47,8 @@ const MomSchema = new mongoose.Schema({
         history: { type: [mongoose.Schema.Types.Mixed], default: [] },
       }
     ],
-    nextMeeting:String 
+    nextMeeting:String,
+    history: { type: [mongoose.Schema.Types.Mixed], default: [] }
 })
 
 MomSchema.set("toJSON",{

@@ -17,7 +17,7 @@ const auth = require("../src/middleware/auth")
 const rbacController = require("../src/controllers/rbacController")
 const eventController = require("../src/controllers/eventController")
 const fileRoutes = require("../src/routes/fileRoutes")
-const { createCorsOptions, getJwtSecret } = require("../src/config/security")
+const { createCorsOptions, getCorsOrigins, getJwtSecret } = require("../src/config/security")
 const { signAccessToken } = require("../src/services/tokenService")
 const { hasBasePageAccess } = require("../src/middleware/pageAccess")
 
@@ -50,18 +50,40 @@ test("JWT configuration rejects missing and weak secrets", () => {
   process.env.JWT_SECRET = original
 })
 
-test("CORS allows configured origins and rejects unknown origins", async () => {
+test("CORS allows configured and local origins in development, and rejects unknown origins", async (t) => {
   const original = process.env.CORS_ORIGINS
+  const originalNodeEnv = process.env.NODE_ENV
+  t.after(() => {
+    if (original === undefined) delete process.env.CORS_ORIGINS
+    else process.env.CORS_ORIGINS = original
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = originalNodeEnv
+  })
+  process.env.NODE_ENV = "development"
   process.env.CORS_ORIGINS = "https://staging.example.test"
   const options = createCorsOptions()
-  await new Promise((resolve, reject) => options.origin("https://staging.example.test", (error, allowed) => {
-    try { assert.ifError(error); assert.equal(allowed, true); resolve() } catch (assertionError) { reject(assertionError) }
-  }))
+  for (const origin of ["https://staging.example.test", "http://127.0.0.1:3000"]) {
+    await new Promise((resolve, reject) => options.origin(origin, (error, allowed) => {
+      try { assert.ifError(error); assert.equal(allowed, true); resolve() } catch (assertionError) { reject(assertionError) }
+    }))
+  }
   await new Promise((resolve, reject) => options.origin("https://evil.example.test", (error) => {
     try { assert.match(error.message, /not allowed/); resolve() } catch (assertionError) { reject(assertionError) }
   }))
-  if (original === undefined) delete process.env.CORS_ORIGINS
-  else process.env.CORS_ORIGINS = original
+})
+
+test("CORS only allows explicitly configured origins in production", (t) => {
+  const original = process.env.CORS_ORIGINS
+  const originalNodeEnv = process.env.NODE_ENV
+  t.after(() => {
+    if (original === undefined) delete process.env.CORS_ORIGINS
+    else process.env.CORS_ORIGINS = original
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = originalNodeEnv
+  })
+  process.env.NODE_ENV = "production"
+  process.env.CORS_ORIGINS = "https://app.example.test"
+  assert.deepEqual(getCorsOrigins(), ["https://app.example.test"])
 })
 
 test("authentication rejects missing, invalid, and expired tokens", async () => {
@@ -102,6 +124,8 @@ test("server page policy enforces existing role and department rules", async (t)
   assert.equal(await hasBasePageAccess({ role: "Manager", departmentIds: ["QUALITY"] }, "calibration"), true)
   assert.equal(await hasBasePageAccess({ role: "Manager", departmentIds: ["QUALITY"] }, "projects"), true)
   assert.equal(await hasBasePageAccess({ role: "QA", departmentIds: [] }, "projects"), false)
+  assert.equal(await hasBasePageAccess({ role: "QA", department: ["R&D"] }, "projects"), true)
+  assert.equal(await hasBasePageAccess({ role: "Operator", department: ["NPD"] }, "projects"), true)
   assert.equal(await hasBasePageAccess({ role: "Junior Engineer", department: ["R&D"] }, "tasks"), true)
   assert.equal(await hasBasePageAccess({ role: "Junior Engineer", departmentIds: [] }, "tasks"), false)
 })

@@ -108,12 +108,14 @@ exports.updateTask = async (req, res) => {
     const timestamp = new Date().toISOString()
     const evidence = []
     if (req.file) {
-      stored = await storage.persistUpload(req.file.path, `project-${project._id}`, updateId, req.file.originalname)
+      const uploaderFolder = storage.safeFolderSegment(req.user.name)
+      stored = await storage.persistUpload(req.file.path, `project-${project._id}/${uploaderFolder}`, updateId, req.file.originalname)
       const fileId = crypto.randomUUID()
       project.projectFiles.push({
         id: fileId, name: req.file.originalname, storageKey: stored.storageKey, checksum: stored.checksum,
         taskId: task.id, taskName: task.name, phase: task.phase, department: task.department,
-        uploadedBy: req.user.name, uploadedAt: timestamp, fileType: req.file.mimetype, fileSize: req.file.size, source: "my-works-evidence",
+        uploadedBy: req.user.name, uploadedAt: timestamp, fileType: req.file.mimetype, fileSize: req.file.size,
+        securityScanStatus: req.file.securityScan?.status === "clean" ? "CLEAN" : "BASIC_CHECK_ONLY", source: "my-works-evidence",
       })
       evidence.push({ id: fileId, name: req.file.originalname })
     }
@@ -164,7 +166,7 @@ exports.updateMomAction = async (req, res) => {
     const evidence = []
     if (req.file) {
       stored = await storage.persistUpload(req.file.path, `mom-${mom._id}`, crypto.randomUUID(), req.file.originalname)
-      evidence.push({ id: crypto.randomUUID(), name: req.file.originalname, storageKey: stored.storageKey, checksum: stored.checksum, fileType: req.file.mimetype, fileSize: req.file.size, uploadedAt: timestamp })
+      evidence.push({ id: crypto.randomUUID(), name: req.file.originalname, storageKey: stored.storageKey, checksum: stored.checksum, fileType: req.file.mimetype, fileSize: req.file.size, uploadedAt: timestamp, securityScanStatus: req.file.securityScan?.status === "clean" ? "CLEAN" : "BASIC_CHECK_ONLY" })
     }
     action.status = status
     action.progress = progress

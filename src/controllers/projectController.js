@@ -304,6 +304,13 @@ const formatProject = (project, detailsLoaded = true) => ({
 const isApproverRole = (role) => PROJECT_APPROVER_ROLE_KEYS.has(normalizeRoleKey(role))
 const isDeputyManagerRole = (role) => normalizeRoleKey(role) === "deputymanager"
 const isSuperAdminRole = (role) => normalizeRoleKey(role) === "superadmin"
+const taskValues = (value) => normalizeString(value).split(",").map((item) => item.trim()).filter(Boolean)
+const isTaskAssignee = (task, user) => {
+  const ids = new Set([user?._id?.toString(), user?.id, user?.employeeCode].map(normalizeString).filter(Boolean))
+  const names = new Set([normalizeString(user?.name).toLowerCase()].filter(Boolean))
+  return taskValues(task?.assigneeId).some((value) => ids.has(value)) ||
+    taskValues(task?.assignedTo).some((value) => names.has(value.toLowerCase()))
+}
 
 const getAccessiblePlantIds = (user) => normalizeStringArray(user?.plantIds ?? user?.plant)
 
@@ -701,19 +708,28 @@ exports.getProject = async (req, res) => {
 
 exports.uploadProjectFile = async (req, res) => {
   let stored = null
+  const rejectUpload = async (status, message) => {
+    if (req.file?.path) await fs.promises.unlink(req.file.path).catch(() => null)
+    req.file = undefined
+    return res.status(status).json({ message })
+  }
   try {
     const currentUser = await getCurrentUserFromRequest(req)
     const project = await Project.findOne({ id: normalizeString(req.params.id) })
-    if (!project) return res.status(404).json({ message: "Project not found" })
-    if (!canAccessPlant(currentUser, project.plantId)) return res.status(403).json({ message: "This project is outside your plant access" })
-    if (!req.file) return res.status(400).json({ message: "A file is required" })
+    if (!project) return rejectUpload(404, "Project not found")
+    if (!canAccessPlant(currentUser, project.plantId)) return rejectUpload(403, "This project is outside your plant access")
+    if (!req.file) return rejectUpload(400, "A file is required")
 
     const taskId = normalizeString(req.body.taskId)
     const task = normalizeArray(project.workflowTasks).find((item) => normalizeString(item?.id) === taskId)
-    if (!task) return res.status(404).json({ message: "Project task not found" })
+    if (!task) return rejectUpload(404, "Project task not found")
+    if (!isTaskAssignee(task, currentUser) && !isApproverRole(currentUser.role)) {
+      return rejectUpload(403, "Only the assigned user or a manager-level approver can attach files to this task")
+    }
 
     const fileId = crypto.randomUUID()
-    stored = await projectFileStorage.persistUpload(req.file.path, `project-${project._id}`, fileId, req.file.originalname)
+    const uploaderFolder = projectFileStorage.safeFolderSegment(currentUser.name)
+    stored = await projectFileStorage.persistUpload(req.file.path, `project-${project._id}/${uploaderFolder}`, fileId, req.file.originalname)
     const projectFile = {
       id: fileId,
       name: req.file.originalname,
@@ -723,10 +739,12 @@ exports.uploadProjectFile = async (req, res) => {
       phase: normalizeString(task.phase),
       department: normalizeString(task.department),
       uploadedBy: currentUser.name,
+      uploadedById: currentUser._id.toString(),
       uploadedAt: new Date().toISOString(),
       source: "project-task",
       fileType: req.file.mimetype,
       fileSize: req.file.size,
+      securityScanStatus: req.file.securityScan?.status === "clean" ? "CLEAN" : "BASIC_CHECK_ONLY",
     }
     project.projectFiles = [...normalizeArray(project.projectFiles), projectFile]
     project.updatedAt = new Date()
@@ -738,6 +756,68 @@ exports.uploadProjectFile = async (req, res) => {
     if (stored) await projectFileStorage.remove(stored.storageKey).catch(() => null)
     console.error("Error uploading project file:", error)
     res.status(error.statusCode || 500).json({ message: error.message || "Failed to upload project file" })
+  }
+}
+
+exports.submitTaskUpdate = async (req, res) => {
+  try {
+    const currentUser = await getCurrentUserFromRequest(req)
+    const project = await Project.findOne({ id: normalizeString(req.params.id) })
+    if (!project) return res.status(404).json({ message: "Project not found" })
+    if (!canAccessPlant(currentUser, project.plantId)) return res.status(403).json({ message: "This project is outside your plant access" })
+
+    const taskId = normalizeString(req.params.taskId)
+    const task = normalizeArray(project.workflowTasks).find((item) => normalizeString(item?.id) === taskId)
+    if (!task) return res.status(404).json({ message: "Project task not found" })
+    if (!isTaskAssignee(task, currentUser) && !isApproverRole(currentUser.role)) {
+      return res.status(403).json({ message: "Only the assigned user or a manager-level approver can submit this task update" })
+    }
+
+    const description = normalizeString(req.body.description)
+    const progress = Number(req.body.progress)
+    if (!description) return res.status(400).json({ message: "Work description is required" })
+    if (!Number.isFinite(progress) || progress < 0 || progress > 100) return res.status(400).json({ message: "Progress must be between 0 and 100" })
+    const hasPendingUpdate = normalizeArray(task.updates).some((update) =>
+      normalizeString(update?.reviewStatus).toLowerCase() === "pending" &&
+      (normalizeString(update?.updatedById) === currentUser._id.toString() || normalizeString(update?.updatedBy).toLowerCase() === normalizeString(currentUser.name).toLowerCase())
+    )
+    if (hasPendingUpdate) return res.status(409).json({ message: "This task already has your update awaiting manager verification" })
+
+    const requestedAttachmentIds = normalizeStringArray(req.body.attachmentIds)
+    const ownedFiles = normalizeArray(project.projectFiles).filter((file) =>
+      requestedAttachmentIds.includes(normalizeString(file?.id)) &&
+      normalizeString(file?.taskId) === taskId &&
+      (normalizeString(file?.uploadedById) === currentUser._id.toString() || normalizeString(file?.uploadedBy).toLowerCase() === normalizeString(currentUser.name).toLowerCase())
+    )
+    if (ownedFiles.length !== requestedAttachmentIds.length) {
+      return res.status(400).json({ message: "One or more task attachments are invalid or belong to another user" })
+    }
+
+    const requestedDate = normalizeString(req.body.date)
+    const parsedDate = requestedDate ? new Date(requestedDate) : new Date()
+    const updateDate = Number.isNaN(parsedDate.getTime()) ? new Date().toISOString() : parsedDate.toISOString()
+    const status = progress >= 100 ? "Completed" : progress > 0 ? "In Progress" : "Pending"
+    task.updates = [...normalizeArray(task.updates), {
+      id: crypto.randomUUID(),
+      updatedBy: currentUser.name,
+      updatedById: currentUser._id.toString(),
+      description,
+      progress,
+      status,
+      attachments: ownedFiles.map((file) => normalizeString(file.name)),
+      attachmentIds: ownedFiles.map((file) => normalizeString(file.id)),
+      date: updateDate,
+      reviewStatus: "pending",
+    }]
+    task.verificationStatus = "Submitted for Verification"
+    task.submittedAt = new Date().toISOString()
+    project.markModified("workflowTasks")
+    project.updatedAt = new Date()
+    await project.save()
+    res.json(formatProject(project, true))
+  } catch (error) {
+    console.error("Error submitting project task update:", error)
+    res.status(error.statusCode || 500).json({ message: error.message || "Failed to submit task update" })
   }
 }
 

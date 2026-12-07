@@ -5,6 +5,7 @@ const auth = require("../middleware/auth")
 
 const {
 listOrganization,
+listOrganizationDirectory,
 addPlant,
 deletePlant,
 updatePlant,
@@ -19,7 +20,11 @@ toggleUserStatus,
 deleteUser
 }=require("../controllers/organizationController")
 
-router.use(auth, auth.requireRoles("SuperAdmin", "PlantAdmin"))
+router.use(auth)
+
+router.post("/directory", listOrganizationDirectory)
+
+router.use(auth.requireRoles("SuperAdmin", "PlantAdmin"))
 const superAdminOnly = auth.requireRoles("SuperAdmin")
 
 router.post("/list",listOrganization)

@@ -17,7 +17,8 @@ const EventSchema = new mongoose.Schema({
   priority: String,
   recurrence: { type: String, default: "none" },
   recurrenceEndDate: { type: String, default: "" },
-  status: { type: String, default: "active" }
+  status: { type: String, enum: ["active", "completed"], default: "active" },
+  history: { type: [mongoose.Schema.Types.Mixed], default: [] }
 })
 
 // map _id → id
