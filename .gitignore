@@ -1,15 +1,2 @@
-node_modules/
-.env
-.env.*
-!.env.example
-storage/
-uploads/
-*.log
-.local/
-*.rar
-*.zip
-.env
-node_modules/
-*.log
-src/uploads/
-storage/
+.env 
+node_modules/ 

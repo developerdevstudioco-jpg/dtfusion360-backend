@@ -34,6 +34,8 @@ const authenticate = async (req, res, next) => {
       _id: user._id,
       employeeCode: user.employeeCode,
       name: user.name,
+      email: user.email,
+      username: user.email,
       role: user.role,
       department: user.department || user.departments || [],
       departmentIds: Array.isArray(user.departmentIds) ? user.departmentIds : [],

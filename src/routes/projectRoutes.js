@@ -15,6 +15,8 @@ const {
   updateProject,
   addCftMember,
   replaceCftMember,
+  saveCftFormation,
+  runTaskAssignment,
   updateProjectForecast,
   requestProjectUpdate,
   requestProjectDelete,
@@ -56,6 +58,8 @@ router.post("/forecast", updateProjectForecast)
 router.post("/update", updateProject)
 router.post("/:id/cft/add", addCftMember)
 router.post("/:id/cft/replace", replaceCftMember)
+router.put("/:id/cft/formation", saveCftFormation)
+router.post("/:id/tasks/assign-from-cft", runTaskAssignment)
 router.post("/request-update", requestProjectUpdate)
 router.post("/request-delete", requestProjectDelete)
 router.post("/approve-request", approveProjectRequest)

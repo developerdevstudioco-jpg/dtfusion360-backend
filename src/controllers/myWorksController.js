@@ -4,6 +4,7 @@ const Project = require("../models/Project")
 const Mom = require("../models/Mom")
 const storage = require("../services/repositoryStorageService")
 const { recordActivity } = require("../services/activityLogService")
+const { assignmentBelongsToUser } = require("../utils/userIdentity")
 
 const text = (value) => String(value || "").trim()
 const key = (value) => text(value).toLowerCase()
@@ -16,7 +17,7 @@ const sameIdentity = (id, name, user) => {
 }
 const taskBelongsTo = (task, user) => split(task?.assigneeId).some((id) => sameIdentity(id, "", user)) ||
   split(task?.assignedTo).some((name) => sameIdentity("", name, user))
-const actionBelongsTo = (action, user) => sameIdentity(action?.responsibilityId, action?.responsibilityName, user)
+const actionBelongsTo = (action, user) => assignmentBelongsToUser(action?.responsibilityId, action?.responsibilityName, user)
 const momVisibleTo = (mom, user) => text(mom.employeeCode) === text(user.employeeCode) ||
   list(mom.dtplUsers).some((name) => key(name) === key(user.name)) ||
   list(mom.actionItems).some((action) => actionBelongsTo(action, user))

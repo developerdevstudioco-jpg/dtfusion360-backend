@@ -1,5 +1,7 @@
 const Project = require("../models/Project")
 const User = require("../models/Users")
+const Task = require("../models/Task")
+const Department = require("../models/Department")
 const Conversation = require("../models/Conversation")
 const MessageAuditLog = require("../models/MessageAuditLog")
 const mongoose = require("mongoose")
@@ -274,6 +276,26 @@ const formatProject = (project, detailsLoaded = true) => ({
   departmentId: project.departmentId || "",
   cftMemberIds: normalizeStringArray(project.cftMemberIds),
   cftMembers: normalizeStringArray(project.cftMembers),
+  cftAssignments: normalizeArray(project.cftAssignments).map((assignment) => ({
+    functionId: normalizeString(assignment?.functionId),
+    functionName: normalizeString(assignment?.functionName),
+    responsibility: normalizeString(assignment?.responsibility),
+    memberId: normalizeString(assignment?.memberId),
+    memberName: normalizeString(assignment?.memberName),
+  })),
+  cftFormation: {
+    projectLeadId: normalizeString(project.cftFormation?.projectLeadId),
+    projectLeadName: normalizeString(project.cftFormation?.projectLeadName),
+    departments: normalizeArray(project.cftFormation?.departments).map((department) => ({
+      departmentId: normalizeString(department?.departmentId),
+      departmentName: normalizeString(department?.departmentName),
+      managerId: normalizeString(department?.managerId),
+      managerName: normalizeString(department?.managerName),
+      engineers: normalizeArray(department?.engineers).map((engineer) => ({
+        id: normalizeString(engineer?.id), name: normalizeString(engineer?.name), role: normalizeString(engineer?.role),
+      })),
+    })),
+  },
   cftMemberHistory: normalizeArray(project.cftMemberHistory).map((entry) => ({
     ...entry,
     replacedAt: entry?.replacedAt ? new Date(entry.replacedAt).toISOString() : "",
@@ -283,6 +305,9 @@ const formatProject = (project, detailsLoaded = true) => ({
   selectedTasks: normalizeStringArray(project.selectedTasks),
   drs: normalizeArray(project.drs),
   workflowTasks: normalizeArray(project.workflowTasks),
+  tasksAssignedAt: project.tasksAssignedAt ? new Date(project.tasksAssignedAt).toISOString() : undefined,
+  tasksAssignedById: project.tasksAssignedById || "",
+  tasksAssignedByName: project.tasksAssignedByName || "",
   projectFiles: normalizeArray(project.projectFiles).map((file) => formatProjectFile(file, project.id || project._id?.toString())),
   notifiedUserIds: normalizeStringArray(project.notifiedUserIds),
   notificationChannels: normalizeStringArray(project.notificationChannels),
@@ -454,6 +479,35 @@ const getCurrentUserFromRequest = async (req, { required = true } = {}) => {
   }
 
   return user
+}
+
+const isResearchDepartmentName = (value) => {
+  const key = normalizeRoleKey(value)
+  return ["rd", "npd", "researchdevelopment", "researchanddevelopment", "researchdevelopmentdepartment", "researchanddevelopmentdepartment"].includes(key)
+}
+
+const isResearchDepartmentUser = async (user) => {
+  const directNames = [...normalizeStringArray(user?.department), ...normalizeStringArray(user?.departments)]
+  if (directNames.some(isResearchDepartmentName)) return true
+  const departmentIds = normalizeStringArray(user?.departmentIds)
+  if (departmentIds.length === 0) return false
+  const departments = await Department.find({ id: { $in: departmentIds } }).select("name").lean()
+  return departments.some((department) => isResearchDepartmentName(department.name))
+}
+
+const hasProjectCftAuthority = (user, project) => isApproverRole(user?.role)
+  || normalizeString(project.createdById) === String(user?._id)
+  || normalizeString(project.projectLeadId) === String(user?._id)
+  || normalizeString(project.projectLead) === normalizeString(user?.name)
+
+const requireProjectCftAuthority = async (user, project) => {
+  if (!canAccessPlant(user, project.plantId)) {
+    throw Object.assign(new Error("This project is outside your plant access"), { statusCode: 403 })
+  }
+  const isAllowedDepartment = isSuperAdminRole(user?.role) || await isResearchDepartmentUser(user)
+  if (!isAllowedDepartment || !hasProjectCftAuthority(user, project)) {
+    throw Object.assign(new Error("Only authorized R&D or NPD project users can configure the CFT and assign tasks"), { statusCode: 403 })
+  }
 }
 
 const notifyProjectCreationRecipients = async (project) => {
@@ -925,13 +979,16 @@ exports.addProject = async (req, res) => {
       projectLeadId: normalizeString(payload.projectLeadId),
       projectLead,
       departmentId: normalizeString(payload.departmentId),
-      cftMemberIds: normalizeStringArray(payload.cftMemberIds),
-      cftMembers: normalizeStringArray(payload.cftMembers),
+      // Team formation happens after project creation on Project Detail.
+      cftMemberIds: [],
+      cftMembers: [],
+      cftAssignments: [],
+      cftFormation: { projectLeadId: "", projectLeadName: "", departments: [] },
       status: normalizeString(payload.status) || "Active",
       description: normalizeString(payload.description),
       selectedTasks: normalizeStringArray(payload.selectedTasks),
       drs: normalizeArray(payload.drs),
-      workflowTasks: normalizeWorkflowTasks(payload.workflowTasks),
+      workflowTasks: [],
       projectFiles: normalizeArray(payload.projectFiles),
       notifiedUserIds: normalizeStringArray(payload.notifiedUserIds),
       notificationChannels: normalizeStringArray(payload.notificationChannels),
@@ -1179,6 +1236,24 @@ exports.replaceCftMember = async (req, res) => {
     }
     project.cftMemberIds = cftMemberIds
     project.cftMembers = cftMembers
+    project.cftAssignments = normalizeArray(project.cftAssignments).map((assignment) => (
+      oldKeys.has(normalizeString(assignment?.memberId)) || oldKeys.has(normalizeString(assignment?.memberName))
+        ? { ...assignment, memberId: replacementId, memberName: newMember.name }
+        : assignment
+    ))
+    project.cftFormation = project.cftFormation ? {
+      ...project.cftFormation,
+      projectLeadId: oldKeys.has(normalizeString(project.cftFormation.projectLeadId)) ? replacementId : project.cftFormation.projectLeadId,
+      projectLeadName: oldKeys.has(normalizeString(project.cftFormation.projectLeadName)) ? newMember.name : project.cftFormation.projectLeadName,
+      departments: normalizeArray(project.cftFormation.departments).map((branch) => ({
+        ...branch,
+        managerId: oldKeys.has(normalizeString(branch?.managerId)) ? replacementId : branch?.managerId,
+        managerName: oldKeys.has(normalizeString(branch?.managerName)) ? newMember.name : branch?.managerName,
+        engineers: normalizeArray(branch?.engineers).map((engineer) => oldKeys.has(normalizeString(engineer?.id)) || oldKeys.has(normalizeString(engineer?.name))
+          ? { ...engineer, id: replacementId, name: newMember.name, role: newMember.role || engineer.role }
+          : engineer),
+      })),
+    } : project.cftFormation
     project.workflowTasks = nextTasks
     project.cftMemberHistory = [...normalizeArray(project.cftMemberHistory), replacement]
     project.updatedAt = new Date()
@@ -1285,6 +1360,211 @@ exports.addCftMember = async (req, res) => {
   } catch (error) {
     console.error("Error adding CFT member:", error)
     res.status(error.statusCode || 500).json({ message: error.message || "Failed to add CFT member" })
+  }
+}
+
+exports.saveCftFormation = async (req, res) => {
+  try {
+    const currentUser = await getCurrentUserFromRequest(req)
+    const project = await ensureProjectExists(normalizeString(req.params.id))
+    await requireProjectCftAuthority(currentUser, project)
+
+    if (normalizeArray(project.workflowTasks).length > 0) {
+      return res.status(409).json({ message: "CFT formation cannot be changed after project tasks have been assigned. Use the member replacement workflow." })
+    }
+
+    const requestedFormation = req.body?.formation || {}
+    const requestedLeadId = normalizeString(requestedFormation.projectLeadId)
+    const requestedDepartments = normalizeArray(requestedFormation.departments).map((department) => ({
+      departmentId: normalizeString(department?.departmentId),
+      managerId: normalizeString(department?.managerId),
+      engineerIds: normalizeStringArray(department?.engineerIds).slice(0, 4),
+    })).filter((department) => department.departmentId || department.managerId || department.engineerIds.length > 0)
+    if (requestedDepartments.some((department) => !department.departmentId)) {
+      return res.status(400).json({ message: "Each team branch must identify its department" })
+    }
+    if (requestedDepartments.some((department) => department.engineerIds.length > 3)) {
+      return res.status(400).json({ message: "A department can have a maximum of 3 engineers" })
+    }
+    if (new Set(requestedDepartments.map((department) => department.departmentId)).size !== requestedDepartments.length) {
+      return res.status(400).json({ message: "Each department can appear only once in the team formation" })
+    }
+
+    const functionIds = requestedDepartments.map((department) => department.departmentId)
+    const memberIds = [requestedLeadId, ...requestedDepartments.flatMap((department) => [department.managerId, ...department.engineerIds])].filter(Boolean)
+    if (new Set(memberIds).size !== memberIds.length) {
+      return res.status(400).json({ message: "A team member cannot be selected in more than one position" })
+    }
+    const objectIds = memberIds.filter((id) => mongoose.isValidObjectId(id))
+    const [departments, members] = await Promise.all([
+      Department.find({ id: { $in: functionIds }, plantId: project.plantId, isActive: { $ne: false } }).select("id name").lean(),
+      memberIds.length > 0 ? User.find({ isActive: { $ne: false }, $or: [
+        { employeeCode: { $in: memberIds } },
+        ...(objectIds.length ? [{ _id: { $in: objectIds } }] : []),
+      ] }).select("_id name employeeCode departmentIds plantIds role avatarUrl").lean() : Promise.resolve([]),
+    ])
+    const departmentById = new Map(departments.map((department) => [department.id, department]))
+    const memberByKey = new Map(members.flatMap((member) => [
+      [String(member._id), member],
+      [normalizeString(member.employeeCode), member],
+    ]))
+
+    const invalidFunction = requestedDepartments.find((department) => !departmentById.has(department.departmentId))
+    if (invalidFunction) return res.status(400).json({ message: `Department ${invalidFunction.departmentId} is not active for this project plant` })
+    const missingMemberId = memberIds.find((id) => !memberByKey.has(id))
+    if (missingMemberId) return res.status(400).json({ message: "One or more selected team members were not found or are inactive" })
+    const invalidPlantMember = memberIds.map((id) => memberByKey.get(id)).find((member) => !normalizeStringArray(member?.plantIds).includes(project.plantId))
+    if (invalidPlantMember) return res.status(400).json({ message: `${invalidPlantMember.name} does not belong to the project plant` })
+
+    const managerRoles = new Set([...PROJECT_APPROVER_ROLE_KEYS, "departmentmanager"])
+    const engineerRoles = new Set(["juniorengineer", "seniorengineer", "juniorexecutive", "seniorexecutive", "juniorofficer", "seniorofficer"])
+    for (const branch of requestedDepartments) {
+      const department = departmentById.get(branch.departmentId)
+      const manager = branch.managerId ? memberByKey.get(branch.managerId) : null
+      if (manager && (!normalizeStringArray(manager.departmentIds).includes(branch.departmentId) || !managerRoles.has(normalizeRoleKey(manager.role)))) {
+        return res.status(400).json({ message: `Select a manager from ${department.name} for the department manager position` })
+      }
+      for (const engineerId of branch.engineerIds) {
+        const engineer = memberByKey.get(engineerId)
+        if (!normalizeStringArray(engineer.departmentIds).includes(branch.departmentId) || !engineerRoles.has(normalizeRoleKey(engineer.role))) {
+          return res.status(400).json({ message: `Select engineers from ${department.name} for its engineer positions` })
+        }
+      }
+    }
+    if (requestedLeadId) {
+      const lead = memberByKey.get(requestedLeadId)
+      const leadDepartments = await Department.find({ id: { $in: normalizeStringArray(lead.departmentIds) } }).select("name").lean()
+      if (!leadDepartments.some((department) => isResearchDepartmentName(department.name))) {
+        return res.status(400).json({ message: "Project Lead must be an R&D or NPD user" })
+      }
+    }
+
+    const memberRecord = (member) => member ? { id: String(member._id), name: member.name, role: member.role || "", avatarUrl: member.avatarUrl || "" } : null
+    const lead = requestedLeadId ? memberByKey.get(requestedLeadId) : null
+    const departmentsFormation = requestedDepartments.map((branch) => {
+      const department = departmentById.get(branch.departmentId)
+      const manager = branch.managerId ? memberByKey.get(branch.managerId) : null
+      return {
+        departmentId: department.id, departmentName: department.name,
+        managerId: manager ? String(manager._id) : "", managerName: manager?.name || "",
+        engineers: branch.engineerIds.map((id) => memberRecord(memberByKey.get(id))),
+      }
+    })
+    const assignments = departmentsFormation.map((branch) => ({
+      functionId: branch.departmentId, functionName: branch.departmentName,
+      responsibility: `Own ${branch.departmentName} project tasks`,
+      memberId: branch.engineers[0]?.id || branch.managerId,
+      memberName: branch.engineers[0]?.name || branch.managerName,
+    })).filter((assignment) => assignment.memberId)
+    const formationMembers = [memberRecord(lead), ...departmentsFormation.flatMap((branch) => [branch.managerId ? { id: branch.managerId, name: branch.managerName } : null, ...branch.engineers])].filter(Boolean)
+    const uniqueMembers = [...new Map(formationMembers.map((member) => [member.id, member])).values()]
+    project.cftFormation = { projectLeadId: lead ? String(lead._id) : "", projectLeadName: lead?.name || "", departments: departmentsFormation }
+    project.cftAssignments = assignments
+    project.cftMemberIds = uniqueMembers.map((member) => member.id)
+    project.cftMembers = uniqueMembers.map((member) => member.name)
+    project.updatedAt = new Date()
+    await project.save()
+
+    void recordActivity({
+      type: "project", category: "Project CFT", action: "CFT Formation Saved",
+      actorId: String(currentUser._id), actorName: currentUser.name, employeeCode: currentUser.employeeCode, actorRole: currentUser.role,
+      target: project.id, details: `${uniqueMembers.length} member(s) saved across ${departmentsFormation.length} department branch(es)`,
+      status: "Success", severity: "Info", plantId: project.plantId, projectId: project.id,
+    })
+    res.json({ project: formatProject(project) })
+  } catch (error) {
+    console.error("Error saving CFT formation:", error)
+    res.status(error.statusCode || 500).json({ message: error.message || "Failed to save CFT formation" })
+  }
+}
+
+exports.runTaskAssignment = async (req, res) => {
+  try {
+    const currentUser = await getCurrentUserFromRequest(req)
+    const project = await ensureProjectExists(normalizeString(req.params.id))
+    await requireProjectCftAuthority(currentUser, project)
+
+    if (normalizeArray(project.workflowTasks).length > 0) {
+      return res.json({ project: formatProject(project), alreadyAssigned: true, message: "Project tasks were already assigned; no duplicates were created" })
+    }
+
+    const selectedTaskIds = normalizeStringArray(project.selectedTasks)
+    if (selectedTaskIds.length === 0) return res.status(400).json({ message: "Select at least one project task before running task assignment" })
+    const templates = await Task.find({ id: { $in: selectedTaskIds }, isActive: { $ne: false } }).lean()
+    const templateById = new Map(templates.map((template) => [template.id, template]))
+    const orderedTemplates = selectedTaskIds.map((id) => templateById.get(id)).filter(Boolean)
+    if (orderedTemplates.length !== selectedTaskIds.length) {
+      const missing = selectedTaskIds.filter((id) => !templateById.has(id))
+      return res.status(400).json({ message: `Task template(s) unavailable: ${missing.join(", ")}` })
+    }
+
+    const formation = project.cftFormation || {}
+    const branchByFunction = new Map(normalizeArray(formation.departments).map((branch) => [normalizeString(branch?.departmentId), branch]))
+    const requiredFunctionIds = [...new Set(orderedTemplates.map((template) => normalizeString(template.departmentId || template.departmentIds?.[0])).filter(Boolean))]
+    const departments = await Department.find({ id: { $in: requiredFunctionIds } }).select("id name").lean()
+    const missing = []
+    if (!normalizeString(formation.projectLeadId)) missing.push("Project Lead")
+    for (const functionId of requiredFunctionIds) {
+      const name = departments.find((department) => department.id === functionId)?.name || functionId
+      const branch = branchByFunction.get(functionId)
+      if (!normalizeString(branch?.managerId)) missing.push(`${name} Manager`)
+      if (normalizeArray(branch?.engineers).length === 0) missing.push(`${name} Engineer`)
+    }
+    if (missing.length > 0) {
+      return res.status(400).json({ message: `Complete the required team formation before assigning tasks. Missing: ${missing.join(", ")}`, missingFunctions: missing })
+    }
+
+    const planDate = normalizeString(project.startDate) || normalizeString(project.sopDate)
+    const timestamp = new Date()
+    const taskIdByTemplate = new Map(orderedTemplates.map((template) => [template.id, `task-${project.id}-${template.id}`]))
+    const workflowTasks = orderedTemplates.map((template) => {
+      const functionId = normalizeString(template.departmentId || template.departmentIds?.[0])
+      const branch = branchByFunction.get(functionId)
+      const engineers = normalizeArray(branch.engineers)
+      const nextTaskIds = normalizeStringArray(template.nextTaskIds).map((id) => taskIdByTemplate.get(id)).filter(Boolean)
+      return {
+        id: taskIdByTemplate.get(template.id), templateId: template.id, name: template.name,
+        departmentId: functionId, department: branch.departmentName || functionId,
+        phase: template.phase, flowStage: template.flowStage || "standard", nextTaskIds,
+        previousTaskIds: [], assigneeId: engineers.map((engineer) => normalizeString(engineer.id)).filter(Boolean).join(", "),
+        assignedTo: engineers.map((engineer) => normalizeString(engineer.name)).filter(Boolean).join(", "),
+        assignedBy: "Project CFT Assignment", assignedById: String(currentUser._id),
+        planDate, dueDate: planDate, plannedStartDate: planDate, plannedEndDate: planDate,
+        actualStartDate: "", actualEndDate: "", actualCompletionDate: "", progress: 0,
+        status: "Not Started", dependencies: [], updates: [],
+      }
+    }).map((task, _index, tasks) => ({
+      ...task,
+      previousTaskIds: tasks.filter((candidate) => candidate.nextTaskIds.includes(task.id)).map((candidate) => candidate.id),
+      dependencies: task.nextTaskIds.map((successorTaskId) => ({
+        id: `dep-${task.id}-${successorTaskId}`, predecessorTaskId: task.id, successorTaskId, type: "FS",
+      })),
+    }))
+
+    const assignedProject = await Project.findOneAndUpdate(
+      { id: project.id, workflowTasks: { $size: 0 } },
+      { $set: {
+        workflowTasks: normalizeWorkflowTasks(workflowTasks), tasksAssignedAt: timestamp,
+        tasksAssignedById: String(currentUser._id), tasksAssignedByName: currentUser.name,
+        phase: "Phase 1", progress: 0, updatedAt: timestamp,
+      } },
+      { new: true },
+    )
+    if (!assignedProject) {
+      const current = await ensureProjectExists(project.id)
+      return res.json({ project: formatProject(current), alreadyAssigned: true, message: "Project tasks were already assigned; no duplicates were created" })
+    }
+
+    void recordActivity({
+      type: "project", category: "Project Tasks", action: "Tasks Assigned from CFT",
+      actorId: String(currentUser._id), actorName: currentUser.name, employeeCode: currentUser.employeeCode, actorRole: currentUser.role,
+      target: project.id, details: `${workflowTasks.length} task(s) assigned from saved CFT formation`,
+      status: "Success", severity: "Info", plantId: project.plantId, projectId: project.id,
+    })
+    res.json({ project: formatProject(assignedProject), alreadyAssigned: false, message: `${workflowTasks.length} project task(s) assigned successfully` })
+  } catch (error) {
+    console.error("Error assigning project tasks:", error)
+    res.status(error.statusCode || 500).json({ message: error.message || "Failed to assign project tasks" })
   }
 }
 

@@ -35,6 +35,7 @@ const authenticatedUser = {
   _id: { toString: () => "507f1f77bcf86cd799439011" },
   employeeCode: "EMP-100",
   name: "Verified User",
+  email: "verified.user@example.test",
   role: "Manager",
   departmentIds: ["DEP-1"],
   plantIds: ["PLANT-1"],
@@ -108,6 +109,8 @@ test("authentication derives the actor from the signed token, not spoofed header
   const result = await invoke(auth, req)
   assert.equal(result.next, true)
   assert.equal(req.user.employeeCode, "EMP-100")
+  assert.equal(req.user.email, "verified.user@example.test")
+  assert.equal(req.user.username, "verified.user@example.test")
   assert.notEqual(req.user.employeeCode, req.headers["x-user"])
 })
 

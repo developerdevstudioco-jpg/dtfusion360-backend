@@ -669,7 +669,7 @@ exports.listUserDirectory = async (req, res) => {
         ? { ...createPlantScopedUserQuery(assignedPlantIds), isActive: { $ne: false } }
         : { _id: { $exists: false } }
     const users = await User.find(query)
-      .select("name employeeCode email mobile role departmentIds plantIds teams isActive mustChangePassword")
+      .select("name employeeCode email mobile role departmentIds plantIds teams isActive mustChangePassword avatarUrl")
       .lean()
     res.json(users.map((user) => ({ ...user, id: user._id.toString(), password: undefined })))
   } catch (err) {

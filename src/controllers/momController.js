@@ -1,5 +1,6 @@
 const Mom = require("../models/Mom")
 const { MOM_MEETING_TYPE_VALUES, normalizeMoMMeetingType } = require("../constants/mom")
+const { assignmentBelongsToUser } = require("../utils/userIdentity")
 
 const TIMELINE_ROLES = new Set([
     "superadmin", "plantadmin", "admin", "departmentmanager", "assistantmanager", "asstmanager", "deputymanager", "manager",
@@ -154,12 +155,7 @@ exports.updateMomAction = async (req, res) => {
             return res.status(404).json({ message: "MoM action item not found" })
         }
 
-        const responsibilityId = String(actionItem.responsibilityId || "")
-        const responsibilityName = String(actionItem.responsibilityName || "").trim().toLowerCase()
-        const authorized = [req.user.employeeCode, req.user.id].filter(Boolean).map(String).includes(responsibilityId) ||
-            responsibilityName === String(req.user.name || "").trim().toLowerCase()
-
-        if (!authorized) {
+        if (!assignmentBelongsToUser(actionItem.responsibilityId, actionItem.responsibilityName, req.user)) {
             return res.status(403).json({ message: "Only the responsible user can update this MoM action" })
         }
 
@@ -167,6 +163,7 @@ exports.updateMomAction = async (req, res) => {
         const previousRemark = actionItem.remark || ""
         const nextRemark = typeof remark === "string" ? remark.trim() : previousRemark
         const updatedAt = new Date().toISOString()
+        actionItem.history = Array.isArray(actionItem.history) ? actionItem.history : []
         actionItem.history.push({
             previousStatus,
             status,
@@ -181,6 +178,7 @@ exports.updateMomAction = async (req, res) => {
         const allActionsCompleted = mom.actionItems.length > 0 && mom.actionItems.every((item) => item.status === "Completed")
         const previousMomStatus = mom.status || "Finalized"
         mom.status = allActionsCompleted ? "Completed" : previousMomStatus === "Completed" ? "Finalized" : previousMomStatus
+        mom.history = Array.isArray(mom.history) ? mom.history : []
         mom.history.push({
             action: "ACTION_UPDATED",
             actionIndex: index,
@@ -201,3 +199,4 @@ exports.updateMomAction = async (req, res) => {
 }
 
 exports.canViewTimeline = canViewTimeline
+exports.assignmentBelongsToUser = assignmentBelongsToUser

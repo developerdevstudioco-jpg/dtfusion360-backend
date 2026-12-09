@@ -2,7 +2,7 @@ const test = require("node:test")
 const assert = require("node:assert/strict")
 const { _test } = require("../src/controllers/myWorksController")
 
-const user = { id: "user-1", employeeCode: "E001", name: "Asha Rao" }
+const user = { id: "user-1", employeeCode: "E001", email: "asha.rao@example.test", name: "Asha Rao" }
 
 test("My Works includes tasks assigned by user id, employee code, or exact name only", () => {
   assert.equal(_test.taskBelongsTo({ assigneeId: "user-1", assignedTo: "" }, user), true)
@@ -28,6 +28,8 @@ test("MOM edit permission is limited to the responsible user", () => {
   assert.equal(_test.actionBelongsTo({ responsibilityId: "E001", responsibilityName: "Someone Else" }, user), true)
   assert.equal(_test.actionBelongsTo({ responsibilityId: "E999", responsibilityName: "Asha Rao" }, user), true)
   assert.equal(_test.actionBelongsTo({ responsibilityId: "E999", responsibilityName: "Other User" }, user), false)
+  assert.equal(_test.actionBelongsTo({ responsibilityId: "ASHA.RAO@example.test", responsibilityName: "" }, user), true)
+  assert.equal(_test.actionBelongsTo({ responsibilityId: { id: "user-1" }, responsibilityName: "" }, user), true)
 })
 
 test("progress maps to the existing verification workflow statuses", () => {
